@@ -6,12 +6,18 @@ package org.owasp.webgoat.container.users;
 
 import java.security.SecureRandom;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 import lombok.AllArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.owasp.webgoat.container.i18n.PluginMessages;
 import org.owasp.webgoat.container.session.Course;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,12 +40,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/service/admin")
 @AllArgsConstructor
 @EnableMethodSecurity
+@Slf4j
 public class AdminController {
 
   private static final String CHARS =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$";
   private static final int TEMP_PASSWORD_LENGTH = 12;
   private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+  private static final Pattern VALID_USERNAME_PATTERN = Pattern.compile("^[a-z0-9-]{6,45}$");
 
   private final UserService userService;
   private final UserProgressRepository userProgressRepository;
@@ -84,6 +92,10 @@ public class AdminController {
   @GetMapping("/users/{username}")
   @PreAuthorize("hasAuthority('WEBGOAT_ADMIN')")
   public ResponseEntity<UserDetail> userDetail(@PathVariable String username) {
+    if (!isValidUsername(username)) {
+      return ResponseEntity.badRequest().build();
+    }
+
     WebGoatUser user =
         userService.getAllUsers().stream()
             .filter(u -> u.getUsername().equals(username))
@@ -168,7 +180,23 @@ public class AdminController {
     return ResponseEntity.ok(new PasswordResetResponse(username, tempPassword));
   }
 
+  // ── Error handling ─────────────────────────────────────────────────────────
+
+  @ExceptionHandler(Exception.class)
+  public ResponseEntity<Map<String, String>> handleUnexpectedError(Exception ex) {
+    if (ex instanceof AccessDeniedException accessDenied) {
+      throw accessDenied;
+    }
+    log.error("Unexpected error in AdminController", ex);
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        .body(Map.of("error", "Internal server error"));
+  }
+
   // ── Helpers ────────────────────────────────────────────────────────────────
+
+  private static boolean isValidUsername(String username) {
+    return username != null && VALID_USERNAME_PATTERN.matcher(username).matches();
+  }
 
   private static String generateTemporaryPassword() {
     StringBuilder sb = new StringBuilder(TEMP_PASSWORD_LENGTH);
